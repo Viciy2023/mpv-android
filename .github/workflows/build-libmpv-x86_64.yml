@@ -1,0 +1,74 @@
+name: Build libmpv native x86_64 for local emulator test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LIBASS_GIT_COMMIT: cd8fce77b7d7886cee431d8a8b168779df518596
+  MPV_GIT_URL: https://github.com/FongMi/mpv.git
+  MPV_GIT_REF: fongmi
+  MPV_ANDROID_ARCHES: x86_64
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout mpv source
+        uses: actions/checkout@v4
+        with:
+          repository: FongMi/mpv
+          ref: fongmi
+          path: buildscripts/deps/mpv
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Export env vars
+        run: buildscripts/include/ci.sh export >>$GITHUB_ENV
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpv-android-base-cache-x86_64/
+          key: ${{ env.CACHE_IDENTIFIER }}
+          enableCrossOsArchive: true
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpv-android-libplacebo-cache-x86_64/
+          key: ${{ env.LIBPLACEBO_CACHE_IDENTIFIER }}
+          enableCrossOsArchive: true
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf pkgconf libtool ninja-build cmake python3-pip gperf nasm patch ant
+          sudo pip3 install --break-system-packages 'meson<1.13.0'
+      - name: Download and build dependencies (x86_64)
+        run: |
+          mkdir -p "$CACHE_FOLDER" "$LIBPLACEBO_CACHE_FOLDER"
+          buildscripts/include/ci.sh install
+        env:
+          CACHE_MODE: "folder"
+          CACHE_FOLDER: ${{ runner.temp }}/mpv-android-base-cache-x86_64
+          LIBPLACEBO_CACHE_FOLDER: ${{ runner.temp }}/mpv-android-libplacebo-cache-x86_64
+      - name: Build mpv and JNI libplayer.so for x86_64
+        env:
+          MPV_ANDROID_NATIVE_ONLY: "1"
+        run: |
+          buildscripts/include/ci.sh build
+      - name: Package x86_64 jniLibs
+        run: |
+          mkdir -p bundle/x86_64
+          cp -f app/src/main/libs/x86_64/*.so bundle/x86_64/
+          cd bundle
+          zip -r ../libmpv-fongmi-x86_64.zip x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-fongmi-x86_64-native
+          path: libmpv-fongmi-x86_64.zip
+          if-no-files-found: error
