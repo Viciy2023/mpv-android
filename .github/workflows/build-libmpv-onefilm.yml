@@ -88,9 +88,13 @@ jobs:
       - name: Package jniLibs and Kotlin sources
         run: |
           mkdir -p bundle/jniLibs bundle/mpv-src/is/xyz/mpv
+          STRIP_BIN=$(echo buildscripts/sdk/android-ndk-*/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip)
           for abi in arm64-v8a armeabi-v7a; do
             mkdir -p "bundle/jniLibs/$abi"
             cp -f app/src/main/libs/$abi/*.so "bundle/jniLibs/$abi/"
+            if [ -f "bundle/jniLibs/$abi/libc++_shared.so" ]; then
+              "$STRIP_BIN" --strip-unneeded "bundle/jniLibs/$abi/libc++_shared.so"
+            fi
           done
           cp app/src/main/java/is/xyz/mpv/MPVLib.kt bundle/mpv-src/is/xyz/mpv/
           cd bundle
