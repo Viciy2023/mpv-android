@@ -10,7 +10,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   LIBASS_GIT_COMMIT: cd8fce77b7d7886cee431d8a8b168779df518596
@@ -101,3 +101,25 @@ jobs:
           name: libmpv-fongmi-native
           path: libmpv-fongmi-native.zip
           if-no-files-found: error
+      - name: Publish native dependency release on fork (NOT an app release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MPV_SHA=$(git -C buildscripts/deps/mpv rev-parse HEAD)
+          ANDROID_SHA=$(git rev-parse HEAD)
+          SHA256=$(sha256sum libmpv-fongmi-native.zip | cut -d' ' -f1)
+          mkdir -p release-pub
+          cp libmpv-fongmi-native.zip release-pub/
+          cat > release-pub/build-info.json <<EOF
+          {
+            "mpvRepo": "FongMi/mpv",
+            "mpvBranch": "${{ inputs.mpv_ref || 'fongmi' }}",
+            "mpvCommit": "$MPV_SHA",
+            "mpvAndroidCommit": "$ANDROID_SHA",
+            "androidPlatform": "23",
+            "abis": ["arm64-v8a", "armeabi-v7a"],
+            "sha256": "$SHA256"
+          }
+          EOF
+          gh release create onefilm-mpv-native --repo ${{ github.repository }} --target fongmi --title "OneFilm bundled libmpv native (FongMi)" --notes "Internal native dependency for OneFilm bundled MPV. Compiled with FongMi/mpv buildscripts (API 23)." || true
+          gh release upload onefilm-mpv-native release-pub/libmpv-fongmi-native.zip release-pub/build-info.json --repo ${{ github.repository }} --clobber
