@@ -1,0 +1,83 @@
+name: Build libmpv native (OneFilm internal dependency)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mpv_ref:
+        description: mpv branch, tag, or commit to build
+        required: true
+        default: fongmi
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  MPV_GIT_URL: https://github.com/FongMi/mpv.git
+  MPV_GIT_REF: ${{ inputs.mpv_ref || 'fongmi' }}
+  MPV_ANDROID_ARCHES: armv7l arm64
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout mpv source
+        uses: actions/checkout@v4
+        with:
+          repository: FongMi/mpv
+          ref: ${{ inputs.mpv_ref || 'fongmi' }}
+          path: buildscripts/deps/mpv
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Export env vars
+        run: buildscripts/include/ci.sh export >>$GITHUB_ENV
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf pkgconf libtool ninja-build cmake python3-pip gperf nasm patch ant unzip zip
+          sudo pip3 install --break-system-packages 'meson<1.13.0'
+
+      - name: Download and build dependencies (base prefix + libplacebo)
+        run: |
+          mkdir -p "$HOME/mpv-base-cache"
+          buildscripts/include/ci.sh install
+        env:
+          CACHE_MODE: "folder"
+          CACHE_FOLDER: ${{ runner.temp }}/mpv-android-base-cache
+
+      - name: Build mpv and JNI libplayer.so
+        run: |
+          buildscripts/include/ci.sh build
+
+      - name: List built native libraries
+        run: find app/src/main/libs -name "*.so" -exec ls -lh {} \;
+
+      - name: Package jniLibs and Kotlin sources
+        run: |
+          mkdir -p bundle/jniLibs bundle/mpv-src/is/xyz/mpv
+          for abi in arm64-v8a armeabi-v7a; do
+            mkdir -p "bundle/jniLibs/$abi"
+            cp -f app/src/main/libs/$abi/*.so "bundle/jniLibs/$abi/"
+          done
+          cp app/src/main/java/is/xyz/mpv/MPVLib.kt bundle/mpv-src/is/xyz/mpv/
+          cp app/src/main/java/is/xyz/mpv/BaseMPVView.kt bundle/mpv-src/is/xyz/mpv/ || true
+          cp app/src/main/java/is/xyz/mpv/MPVView.kt bundle/mpv-src/is/xyz/mpv/ || true
+          cp app/src/main/java/is/xyz/mpv/Utils.kt bundle/mpv-src/is/xyz/mpv/ || true
+          cd bundle
+          zip -r ../libmpv-fongmi-native.zip jniLibs mpv-src
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmpv-fongmi-native
+          path: libmpv-fongmi-native.zip
+          if-no-files-found: error
