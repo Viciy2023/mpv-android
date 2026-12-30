@@ -13,6 +13,7 @@ permissions:
   contents: read
 
 env:
+  LIBASS_GIT_COMMIT: cd8fce77b7d7886cee431d8a8b168779df518596
   MPV_GIT_URL: https://github.com/FongMi/mpv.git
   MPV_GIT_REF: ${{ inputs.mpv_ref || 'fongmi' }}
   MPV_ANDROID_ARCHES: armv7l arm64
@@ -41,26 +42,48 @@ jobs:
       - name: Export env vars
         run: buildscripts/include/ci.sh export >>$GITHUB_ENV
 
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpv-android-base-cache/
+          key: ${{ env.CACHE_IDENTIFIER }}
+          enableCrossOsArchive: true
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mpv-android-libplacebo-cache/
+          key: ${{ env.LIBPLACEBO_CACHE_IDENTIFIER }}
+          enableCrossOsArchive: true
+
       - name: Install packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf pkgconf libtool ninja-build cmake python3-pip gperf nasm patch ant unzip zip
+          sudo apt-get install -y autoconf pkgconf libtool ninja-build cmake python3-pip gperf nasm patch ant
           sudo pip3 install --break-system-packages 'meson<1.13.0'
 
       - name: Download and build dependencies (base prefix + libplacebo)
         run: |
-          mkdir -p "$HOME/mpv-base-cache"
+          mkdir -p "$CACHE_FOLDER" "$LIBPLACEBO_CACHE_FOLDER"
           buildscripts/include/ci.sh install
         env:
           CACHE_MODE: "folder"
           CACHE_FOLDER: ${{ runner.temp }}/mpv-android-base-cache
+          LIBPLACEBO_CACHE_FOLDER: ${{ runner.temp }}/mpv-android-libplacebo-cache
 
       - name: Build mpv and JNI libplayer.so
+        env:
+          MPV_ANDROID_NATIVE_ONLY: "1"
         run: |
           buildscripts/include/ci.sh build
 
-      - name: List built native libraries
-        run: find app/src/main/libs -name "*.so" -exec ls -lh {} \;
+      - name: List built native libraries and ELF deps
+        run: |
+          find app/src/main/libs -name "*.so" -exec ls -lh {} \;
+          for abi in arm64-v8a armeabi-v7a; do
+            echo "=== $abi libplayer.so NEEDED ==="
+            readelf -d app/src/main/libs/$abi/libplayer.so | grep NEEDED || true
+            echo "=== $abi libmpv.so NEEDED ==="
+            readelf -d app/src/main/libs/$abi/libmpv.so | grep NEEDED || true
+          done
 
       - name: Package jniLibs and Kotlin sources
         run: |
@@ -70,9 +93,6 @@ jobs:
             cp -f app/src/main/libs/$abi/*.so "bundle/jniLibs/$abi/"
           done
           cp app/src/main/java/is/xyz/mpv/MPVLib.kt bundle/mpv-src/is/xyz/mpv/
-          cp app/src/main/java/is/xyz/mpv/BaseMPVView.kt bundle/mpv-src/is/xyz/mpv/ || true
-          cp app/src/main/java/is/xyz/mpv/MPVView.kt bundle/mpv-src/is/xyz/mpv/ || true
-          cp app/src/main/java/is/xyz/mpv/Utils.kt bundle/mpv-src/is/xyz/mpv/ || true
           cd bundle
           zip -r ../libmpv-fongmi-native.zip jniLibs mpv-src
 
